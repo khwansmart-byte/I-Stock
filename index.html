@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Stock System v17</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        :root { --p: #2563eb; --bg: #f8fafc; --danger: #ef4444; --warn: #f59e0b; --success: #10b981; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); margin: 0; padding: 10px; color: #1e293b; }
+        .card { max-width: 500px; margin: auto; background: white; padding: 20px; border-radius: 24px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); }
+        .chart-box { width: 100%; height: 220px; position: relative; margin-bottom: 10px; }
+        .section { background: #f1f5f9; padding: 15px; border-radius: 18px; margin-bottom: 15px; border: 1px solid #e2e8f0; }
+        label { font-size: 13px; font-weight: bold; color: #64748b; margin-top: 8px; display: block; }
+        input, select { width: 100%; padding: 12px; margin: 6px 0; border: 2px solid #e2e8f0; border-radius: 12px; font-size: 16px; box-sizing: border-box; background: white; }
+        .btn { width: 100%; padding: 14px; border-radius: 12px; border: none; font-weight: bold; cursor: pointer; font-size: 16px; margin-top: 10px; transition: 0.2s; }
+        .btn:active { transform: scale(0.98); }
+        .btn-primary { background: var(--p); color: white; box-shadow: 0 4px 10px rgba(37,99,235,0.2); }
+        .btn-admin { background: #64748b; color: white; margin-top: 10px; font-size: 14px; }
+        #lowStockAlert { display: none; background: #fee2e2; border: 1px solid #ef4444; color: #b91c1c; padding: 15px; border-radius: 15px; margin-bottom: 15px; font-size: 14px; }
+        #adminPanel { display: none; margin-top: 20px; border-top: 2px dashed #cbd5e1; padding-top: 20px; }
+        .qr-display { text-align:center; margin-top:15px; display:none; background:white; padding:15px; border-radius:15px; border:1px solid #ddd; }
+        .restock-need { font-weight: bold; color: #dc2626; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2 style="text-align:center; color:var(--p); margin: 0 0 15px 0;">📦 Smart Stock System v17</h2>
+
+    <div id="lowStockAlert">
+        <strong>⚠️ รายการที่ต้องเติมด่วน (< 20%)</strong>
+        <div id="lowStockList" style="margin-top:8px; font-size:13px; line-height: 1.5;"></div>
+    </div>
+
+    <div class="chart-box"><canvas id="singleItemChart"></canvas></div>
+    <div id="statusLabel" style="text-align:center; font-weight:bold; font-size:18px; margin-bottom:15px;"></div>
+
+    <div class="section">
+        <div id="reader" style="width:100%;"></div>
+        <button class="btn" style="background:#6366f1; color:white;" onclick="toggleScanner()">📷 สแกน QR เบิกอุปกรณ์</button>
+        
+        <label>🎯 อุปกรณ์ที่เบิก</label>
+        <select id="selectDevice" onchange="syncSelection(this.value)"></select>
+        
+        <label>🔢 จำนวนที่เบิก</label>
+        <input type="number" id="outQty" placeholder="ใส่จำนวนที่ต้องการเบิก" inputmode="numeric">
+        <button class="btn btn-primary" onclick="doWithdraw()">💾 บันทึกการเบิก</button>
+
+        <button class="btn" style="background:#059669; color:white; font-size:14px; margin-top:15px;" onclick="exportStockCSV()">📊 ดาวน์โหลดรายงานสต็อก (CSV)</button>
+    </div>
+
+    <button class="btn btn-admin" onclick="checkPass()">🔑 โหมดเจ้าหน้าที่ (Admin)</button>
+    
+    <div id="adminPanel" class="section" style="background:#e2e8f0;">
+        <h3 style="margin:0 0 10px 0;">⚙️ ตั้งค่า & เติมของ</h3>
+        
+        <div style="background:white; padding:15px; border-radius:15px;">
+            <label>📦 เลือกรายการอุปกรณ์</label>
+            <select id="adminSelect" onchange="syncSelection(this.value)"></select>
+            
+            <label>จำนวนเต็มสต็อก (Total)</label>
+            <input type="number" id="mTotal" placeholder="ระบุจำนวนเต็ม">
+            
+            <label>จำนวนที่เติมเพิ่ม (Add)</label>
+            <input type="number" id="mAdd" placeholder="ใส่จำนวนที่เติมเข้า">
+            
+            <button class="btn btn-primary" style="background:var(--success);" onclick="updateMaster()">✅ บันทึก/เติมสต็อก</button>
+        </div>
+
+        <button class="btn" style="background:#f59e0b; color:white;" onclick="genQR()">🖼️ สร้าง QR Code</button>
+        <div id="qrArea" class="qr-display">
+            <div id="qrImgHolder"></div>
+            <p id="qrText" style="font-weight:bold; margin-top:5px; font-size:12px;"></p>
+        </div>
+
+        <button class="btn" style="background:#0891b2; color:white; margin-top:15px;" onclick="exportLogCSV()">📜 โหลดประวัติการเข้า-ออก</button>
+    </div>
+</div>
+
+<script>
+    // รายการอุปกรณ์ทั้งหมด (v17)
+    const presetItems = [
+        { name: "สลักเกลียว เอ็ม 16x130 มม.", total: 10, current: 10 },
+        { name: "สลักเกลียว เอ็ม 16x170 มม.", total: 10, current: 10 },
+        { name: "สลักเกลียว เอ็ม 16x200 มม.", total: 10, current: 10 },
+        { name: "สลักเกลียว เอ็ม 16x250 มม.", total: 10, current: 10 },
+        { name: "สลักเกลียว เอ็ม 16x300 มม.", total: 10, current: 10 },
+        { name: "สายอลูมิเนียมเปลือยแกนเหล็ก 50/8 ต.มม. มอก.85", total: 50, current: 50 },
+        { name: "สายเคเบิลอากาศ อลูมิเนียม 22 เควี 1x50 ต.มม.", total: 50, current: 50 },
+        { name: "สายเคเบิลอากาศ อลูมิเนียม 22 เควี 1x185 ต.มม.", total: 50, current: 40 },
+        { name: "สายอลูมิเนียมหุ้มฉนวน พีวีซี. 750 โวลท์ 50 ต.มม.", total: 100, current: 90 },
+        { name: "สายอลูมิเนียมตีเกลียวหุ้มฉนวน พีวีซี.750 โวลท์ 95 ต.มม.", total: 50, current: 50 },
+        { name: "เทปไฟฟ้า พีวีซี.ขนาด 0.18x19x10,000 มม.", total: 50, current: 47 },
+        { name: "EPR, HIGH-VOLTAGE INSULATING TAPE", total: 10, current: 10 },
+        { name: "ลวดอลูมิเนียมกลม 4.0 มม.", total: 25, current: 25 },
+        { name: "Covered Tie Wire AL 4.0 mm.", total: 100, current: 100 },
+        { name: "ปรีฟอร์มเข้าปลายสายเคเบิ้ลอากาศ 22 เควี 50 ต.มม. (มาตรฐานใหม่)", total: 12, current: 12 },
+        { name: "ปรีฟอร์มเข้าปลายสายเคเบิ้ลอากาศ 22 เควี 185 ต.มม. (มาตรฐานใหม่)", total: 12, current: 12 },
+        { name: "PREFORMED D/E, AW 50 SQ.MM.", total: 16, current: 12 },
+        { name: "PREFORMED D/E, AW 95 SQ.MM.", total: 16, current: 16 },
+        { name: "พีจี. คอนเนคเตอร์สลักคู่ ขนาด 25-95 ต.มม.", total: 30, current: 28 },
+        { name: "พีจี. คอนเนคเตอร์ 3 สลัก ขนาด 70-185 ต.มม.", total: 30, current: 30 },
+        { name: "เบลแคล้มป์ฮอทไลน์ สำหรับสายเมนอลูมิเนียม 35-70 ต.มม.", total: 20, current: 20 },
+        { name: "เบลแคล้มป์ฮอทไลน์ สำหรับสายเมนอลูมิเนียม 70-185 ต.มม.", total: 20, current: 20 },
+        { name: "ฮอทไลน์แคล้มป์ สำหรับสายเมนอลูมิเนียม 35-185 ต.มม.", total: 20, current: 20 },
+        { name: "หลอดต่อสายชนิดบีบ รับแรงดึงสายอลูมิเนียม 95 ต.มม.", total: 20, current: 20 },
+        { name: "SLEEVE,TENSION AL 50 SQ.MM.", total: 20, current: 4 },
+        { name: "SLEEVE,TENSION AL 185 SQ.MM.", total: 30, current: 30 },
+        { name: "หลอดต่อสายชนิดบีบ ไม่รับแรงดึงสายอลูมิเนียม 95 ต.มม.", total: 30, current: 30 },
+        { name: "SLEEVE,TENSIONLESS AL 50 SQ.MM.", total: 30, current: 30 },
+        { name: "SLEEVE,TENSIONLESS AL 185 SQ.MM.", total: 30, current: 30 },
+        { name: "หางปลา สำหรับสายอลูมิเนียม 50 ต.มม.", total: 20, current: 20 },
+        { name: "หางปลา สำหรับสายอลูมิเนียม 95 ต.มม.", total: 20, current: 12 },
+        { name: "หางปลา สำหรับสายอลูมิเนียม 185 ต.มม.", total: 20, current: 20 },
+        { name: "เหล็กคอนเคเบิลอากาศทางโค้ง ระบบ 22 เควี และ 33 เควี", total: 2, current: 2 },
+        { name: "ลูกถ้วยไลน์โพสท์ไทพ์ 22 เควี ชนิดทนเพาเวอร์อาร์ค", total: 10, current: 10 },
+        { name: "ลูกถ้วยแขวนแบบ ก (แบบ 52-1) มอก. 354", total: 24, current: 24 },
+        { name: "ลูกรอกแรงต่ำแบบ ข (แบบ 53-2) มอก. 227", total: 12, current: 12 },
+        { name: "สเตรนแคล้มป์แบบตรงอลูมิเนียม 35-70 ต.มม.", total: 6, current: 0 },
+        { name: "สเตรนแคล้มป์แบบตรง สำหลับสายอลูมิเนียม 185 ต.มม.", total: 6, current: 6 },
+        { name: "แร็ค 2x200 มม.(2x8\")แบบหลังยื่น", total: 2, current: 2 },
+        { name: "แร็ค 4x200 มม.(4x8\")แบบหลังยื่น", total: 2, current: 2 },
+        { name: "ทิมเบิ้ลเคลวิส สำหรับปรีฟอร์มเข้าปลายสาย", total: 6, current: 6 },
+        { name: "ล่อฟ้า 20-21 เควี 5 กิโลแอมป์", total: 6, current: 5 },
+        { name: "ดรอพเอาท์ฟิวส์คัทเอาท์ หนึ่งอินซูเลเตอร์ 22 เควี 100 แอมป์ 12 เคเอ", total: 10, current: 6 },
+        { name: "ดรอพเอาท์ฟิวส์คัทเอาท์ หนึ่งอินซูเลเตอร์ 33 เควี 100 แอมป์ 8 เคเอ", total: 10, current: 10 },
+        { name: "เอชอาร์ซี ฟิวส์แรงต่ำ 350-355 แอมป์", total: 10, current: 9 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 50 A", total: 30, current: 30 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 80 A", total: 50, current: 49 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 100 A", total: 50, current: 40 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 160 A", total: 30, current: 28 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 200 A", total: 20, current: 20 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 250 A", total: 20, current: 0 },
+        { name: "H.R.C. FUSE, BLADE CONTACT, 315 A", total: 10, current: 1 },
+        { name: "L.T. FUSE-SWITCHES 1x400 A 500 V", total: 20, current: 17 },
+        { name: "FSD, FULL INSULATED, 1X400A, 400V", total: 20, current: 20 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 3 แอมป์ EEI-NEMA แบบ K", total: 40, current: 38 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 5-6 แอมป์ EEI-NEMA แบบ K", total: 40, current: 29 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 8 แอมป์ EEI-NEMA แบบ K", total: 40, current: 40 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 10 แอมป์ EEI-NEMA แบบ K", total: 40, current: 40 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 15 แอมป์ EEI-NEMA แบบ K", total: 60, current: 56 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 20 แอมป์ EEI-NEMA แบบ K", total: 60, current: 58 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 25 แอมป์ EEI-NEMA แบบ K", total: 60, current: 58 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 30 แอมป์ EEI-NEMA แบบ K", total: 60, current: 60 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 40 แอมป์ EEI-NEMA แบบ K", total: 40, current: 40 },
+        { name: "ฟิวส์ลิงค์ 22 เควี 65 แอมป์ EEI-NEMA แบบ K", total: 10, current: 10 }
+    ];
+
+    const db = new Dexie("InventoryDB_v17"); // อัปเดตชื่อ DB เป็น v17 เพื่อรีเฟรชข้อมูลใหม่
+    db.version(1).stores({ stock: 'name, total, current', logs: '++id, name, qty, type, time' });
+
+    let chartInstance = null;
+
+    async function init() {
+        if (await db.stock.count() === 0) {
+            await db.stock.bulkPut(presetItems);
+        }
+        await refreshUI();
+    }
+
+    async function refreshUI() {
+        const stocks = await db.stock.toArray();
+        const options = stocks.map(s => `<option value="${s.name}">${s.name}</option>`).join('');
+        const sel = document.getElementById('selectDevice');
+        const adm = document.getElementById('adminSelect');
+        const lastVal = sel.value;
+        sel.innerHTML = options;
+        adm.innerHTML = options;
+        if (lastVal) { sel.value = lastVal; adm.value = lastVal; }
+        checkLowStock(stocks);
+        loadItemData(sel.value || (stocks[0] ? stocks[0].name : ""));
+    }
+
+    function syncSelection(val) {
+        document.getElementById('selectDevice').value = val;
+        document.getElementById('adminSelect').value = val;
+        loadItemData(val);
+    }
+
+    async function loadItemData(name) {
+        if(!name) return;
+        const item = await db.stock.get(name);
+        if (item) {
+            updateChart(item.name, item.current, item.total);
+            document.getElementById('mTotal').value = item.total;
+        }
+    }
+
+    function updateChart(name, cur, tot) {
+        const ctx = document.getElementById('singleItemChart').getContext('2d');
+        const pct = (cur / tot) * 100;
+        const color = pct < 20 ? '#ef4444' : (pct < 50 ? '#f59e0b' : '#10b981');
+        if (chartInstance) chartInstance.destroy();
+        chartInstance = new Chart(ctx, {
+            type: 'doughnut',
+            data: {
+                labels: ['คงเหลือ', 'เบิก'],
+                datasets: [{ data: [cur, Math.max(0, tot - cur)], backgroundColor: [color, '#e2e8f0'], borderWidth: 0 }]
+            },
+            options: { responsive: true, maintainAspectRatio: false, cutout: '80%', plugins: { legend: { display: false } } }
+        });
+        document.getElementById('statusLabel').innerHTML = `<span style="color:${color}">${name}</span><br><small style="color:gray;">${cur} / ${tot}</small>`;
+    }
+
+    function checkLowStock(stocks) {
+        const low = stocks.filter(i => (i.current / i.total) < 0.2);
+        const box = document.getElementById('lowStockAlert');
+        if (low.length > 0) {
+            box.style.display = 'block';
+            document.getElementById('lowStockList').innerHTML = low.map(i => {
+                const need = i.total - i.current;
+                return `• ${i.name}: เหลือแค่ ${i.current} <span class="restock-need">(ต้องเติมอีก ${need})</span>`;
+            }).join('<br>');
+        } else { box.style.display = 'none'; }
+    }
+
+    async function doWithdraw() {
+        const name = document.getElementById('selectDevice').value;
+        const qty = Number(document.getElementById('outQty').value);
+        if (qty <= 0) return alert("ระบุจำนวน");
+        const item = await db.stock.get(name);
+        if (item.current < qty) return alert("ของไม่พอ!");
+        await db.stock.update(name, { current: item.current - qty });
+        await db.logs.add({ name, qty, type: 'เบิกออก', time: new Date().toLocaleString('th-TH') });
+        document.getElementById('outQty').value = '';
+        refreshUI();
+    }
+
+    async function updateMaster() {
+        const name = document.getElementById('adminSelect').value;
+        const tot = Number(document.getElementById('mTotal').value);
+        const add = Number(document.getElementById('mAdd').value);
+        const item = await db.stock.get(name);
+        await db.stock.update(name, { total: tot, current: item.current + add });
+        if (add > 0) await db.logs.add({ name, qty: add, type: 'เติมสต็อก', time: new Date().toLocaleString('th-TH') });
+        document.getElementById('mAdd').value = '';
+        alert("บันทึกสำเร็จ");
+        refreshUI();
+    }
+
+    async function exportStockCSV() {
+        const data = await db.stock.toArray();
+        let csv = "\uFEFFชื่ออุปกรณ์,คงเหลือ,จำนวนเต็ม,ต้องเติมเพิ่ม,สถานะ\n";
+        data.forEach(s => csv += `"${s.name}",${s.current},${s.total},${s.total-s.current},${(s.current/s.total<0.2?'เติมด่วน':'ปกติ')}\n`);
+        dlCSV(csv, "Stock_Report_v17.csv");
+    }
+
+    async function exportLogCSV() {
+        const logs = await db.logs.toArray();
+        let csv = "\uFEFFลำดับ,เวลา,อุปกรณ์,ประเภท,จำนวน\n";
+        logs.forEach((l, i) => csv += `${i+1},${l.time},"${l.name}",${l.type},${l.qty}\n`);
+        dlCSV(csv, "Stock_Logs_v17.csv");
+    }
+
+    function dlCSV(csv, fn) {
+        const b = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b); a.download = fn; a.click();
+    }
+
+    function checkPass() { if (prompt("รหัส:") === "1234") document.getElementById('adminPanel').style.display = 'block'; }
+    
+    function genQR() {
+        const name = document.getElementById('selectDevice').value;
+        document.getElementById('qrImgHolder').innerHTML = `<img src="https://quickchart.io/qr?text=${encodeURIComponent(name)}&size=200">`;
+        document.getElementById('qrText').innerText = name;
+        document.getElementById('qrArea').style.display = 'block';
+    }
+
+    let scanner;
+    function toggleScanner() {
+        if (!scanner) {
+            scanner = new Html5Qrcode("reader");
+            scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, (t) => {
+                syncSelection(t);
+                scanner.stop().then(()=> scanner = null);
+            });
+        }
+    }
+
+    init();
+</script>
+</body>
+</html>

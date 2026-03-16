@@ -1,0 +1,25 @@
+{
+  "short_name": "StockV17",
+  "name": "Smart Inventory System v17",
+  "description": "ระบบจัดการสต็อก v17 อุปกรณ์ครบวงจร พร้อมระบบรายงาน CSV",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/2649/2649223.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/2649/2649223.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    }
+  ],
+  "start_url": "./index.html",
+  "display": "standalone",
+  "theme_color": "#2563eb",
+  "background_color": "#f8fafc",
+  "orientation": "portrait",
+  "scope": "./"
+}
